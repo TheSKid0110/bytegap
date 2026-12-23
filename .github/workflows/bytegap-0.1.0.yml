@@ -1,0 +1,63 @@
+name: Publish ByteGap v0.1.0
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/bytegap-0.1.0.yml']
+
+permissions: {}
+
+jobs:
+  windows:
+    if: github.repository == 'TheSKid0110/bytegap' && github.event.before == '9125d41ecca7fc28ef49f342f878e275db1b4154b90dfb89516009b4068e84fd'
+    permissions:
+      contents: write
+    runs-on: windows-2022
+    timeout-minutes: 10
+    env:
+      SOURCE: '9125d41ecca7fc28ef49f342f878e275db1b4154b90dfb89516009b4068e84fd'
+    steps:
+      - name: Fetch and verify the exact release source and tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = "https://raw.githubusercontent.com/TheSKid0110/bytegap/$env:SOURCE"
+          New-Item -ItemType Directory -Path tests
+          Invoke-WebRequest "$base/bytegap.ord" -OutFile bytegap.ord
+          Invoke-WebRequest "$base/tests/check.py" -OutFile tests/check.py
+          if ((Get-FileHash bytegap.ord).Hash -ne 'b50ebfd18368167c41b1072c7aaf8aaa0361bf7b6cccf734178755675899c80a') { throw 'Source mismatch' }
+          if ((Get-FileHash tests/check.py).Hash -ne 'c4a72e9e2d50b754fce493eba7b07df28abcd801f9d18aca1ce7f50f4b0e8e9e') { throw 'Test mismatch' }
+
+      - name: Build with Order 0.10.1 Alpha
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/TheSKid0110/order-lang/releases/download/v0.10.1-alpha/Order-v0.10.1-alpha-windows-x64.zip'
+          $zip = Join-Path $env:RUNNER_TEMP 'Order.zip'
+          $dir = Join-Path $env:RUNNER_TEMP 'Order'
+          Invoke-WebRequest $url -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne 'de0ca741cedaaceab24ed484ac132014943b22a8b2658b680ffbfb3aaaba0b7e') {
+            throw 'Order archive checksum mismatch'
+          }
+          Expand-Archive $zip -DestinationPath $dir
+          $compiler = Get-ChildItem $dir -Recurse -File -Filter orderc.exe | Select-Object -First 1
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $assembler = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\ml64.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$compiler -or !$assembler) { throw 'Missing Order compiler or Microsoft x64 tools' }
+          $env:ORDERC_TOOLS = $assembler.DirectoryName
+          & $compiler.FullName -O2 bytegap.ord -o ByteGap.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Order build failed' }
+
+      - name: Test the Windows executable
+        run: python tests/check.py
+
+      - name: Publish the tested binary
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = '0.1.0'
+          $hash = (Get-FileHash ByteGap.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  ByteGap.exe" | Set-Content ByteGap.exe.sha256 -Encoding ascii
+          $notes = 'Download **ByteGap.exe** for Windows x64. Run `ByteGap.exe first.bin second.bin` to compare two files. Use `--all` for every changed range or `--summary` for totals only. Built with Order 0.10.1 Alpha and tested on Windows. No Python or separate runtime required.'
+          gh release create "v$version" ByteGap.exe ByteGap.exe.sha256 --repo $env:GITHUB_REPOSITORY --target $env:SOURCE --title "ByteGap v$version" --notes $notes
