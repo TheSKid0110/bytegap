@@ -1,0 +1,6 @@
+*.exe
+*.obj
+*.asm
+*.pdb
+*.ilk
+__pycache__/

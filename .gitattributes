@@ -1,0 +1,2 @@
+*.ord text eol=lf
+tests/** linguist-detectable=false
